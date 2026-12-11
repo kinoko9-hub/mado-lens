@@ -1,0 +1,15 @@
+# APIキー（絶対に公開しない）
+deepl_key.txt
+.env
+
+# 各自のMacでビルドするファイル
+apple_translate
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# macOS
+.DS_Store
