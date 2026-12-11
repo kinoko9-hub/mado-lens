@@ -38,6 +38,18 @@ Mado Lens watches an area of your Mac screen, reads the text with Apple's built-
 
 ## Installation
 
+### Easy install (no Git or Terminal needed)
+
+1. Download the latest ZIP from **[Releases](https://github.com/kinoko9-hub/mado-lens/releases/latest)** (or click the green **Code** button → **Download ZIP**) and unzip it.
+2. Double-click **`セットアップ.command`** (setup). It checks the developer tools and Python, installs everything into a private `.venv` folder, and builds the Apple Translation helper. Follow any on-screen prompts and run it again if it asks you to.
+3. When it finishes, it opens **Language & Region** — click **Translation Languages…** and download **English** and **Japanese**.
+4. Start the app by double-clicking **`小窓翻訳を起動.command`**.
+
+> **"cannot be opened because Apple cannot check it for malicious software"?**
+> These scripts are not signed. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the file name, then open it again.
+
+### Manual install (for developers)
+
 ```bash
 git clone https://github.com/kinoko9-hub/mado-lens.git
 cd mado-lens
@@ -125,6 +137,13 @@ Edit the constants at the top of `mado_honyaku.py`:
 - Stylised or handwritten fonts (some comics, games) may not be recognised well
 - Multi-monitor setups: tested on the main display only
 
+## Notes
+
+- Mado Lens is a tool for **personal use**. Translations of copyrighted works (comics, games, etc.) are for your own reading; please do not share or redistribute them.
+- Some online games forbid third-party tools in their terms of service. Check the rules of the game before using it.
+- With the Apple engine, nothing leaves your Mac. If you switch to **DeepL**, the recognised text is sent to DeepL's servers.
+- Provided "as is", without warranty (see LICENSE).
+
 ## License
 
 MIT
@@ -156,7 +175,17 @@ Mac の画面の指定した範囲を見張り、Mac 標準の OCR で文字を�
 - Xcode コマンドラインツール（Swift の補助プログラムのビルド用）
 - 動作確認：MacBook Air（M1、8GB）、macOS 15.6
 
-### インストール
+### かんたんインストール（Git もターミナルも不要）
+
+1. **[Releases](https://github.com/kinoko9-hub/mado-lens/releases/latest)** から最新の ZIP をダウンロードして展開します（緑の **Code** ボタン → **Download ZIP** でも同じです）。
+2. **`セットアップ.command`** をダブルクリックします。開発ツールと Python を確認し、必要な部品のインストールと、Apple 翻訳用の補助プログラムのビルドまで自動で行います。画面に案内が出たらそれに従い、「もう一度開いてください」と出たら開き直してください。
+3. 終わると「言語と地域」の設定が開くので、**「翻訳言語…」**から**英語**と**日本語**をダウンロードします。
+4. 使うときは **`小窓翻訳を起動.command`** をダブルクリックします。
+
+> **「"Apple は、…悪質なソフトウェアがないことを検証できません"」と出て開けないとき**
+> このファイルには Apple の署名がありません。「システム設定」→「プライバシーとセキュリティ」を下までスクロールし、ファイル名の横にある**「このまま開く」**を押してから、もう一度開いてください。
+
+### 手動インストール（開発者向け）
 
 ```bash
 git clone https://github.com/kinoko9-hub/mado-lens.git
@@ -224,6 +253,13 @@ python mado_honyaku.py
 **訳の下のボタンは押せますか？** はい。訳はクリックをすり抜けます。
 
 **ほかの言語にも使えますか？** 今は英語→日本語です。`apple_translate.swift` の言語指定を変えれば、Apple が対応しているほかの組み合わせにもできます。
+
+### 注意事項
+
+- このツールは**個人で使う**ためのものです。漫画やゲームなど著作物の訳は自分で読むためだけに使い、ほかの人と共有・再配布しないでください。
+- オンラインゲームの中には、利用規約で外部ツールの使用を禁止しているものがあります。使う前にゲームの規約を確認してください。
+- Apple のエンジンを使う場合、画面や文字が Mac の外に送られることはありません。**DeepL** に切り替えた場合は、読み取った文字が DeepL のサーバーに送られます。
+- 本ソフトウェアは無保証で提供されます（LICENSE を参照）。
 
 ### ライセンス
 
