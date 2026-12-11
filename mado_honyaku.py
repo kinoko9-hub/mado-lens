@@ -46,6 +46,7 @@ OVERLAY_STYLE = "blend"     # 訳の見せ方:
                             #   "dark"  … 黒い札に白文字（以前の表示）
 OVERLAY_ALPHA = 0.88        # "dark" のときの札の濃さ（0〜1）
 FONT_MAX, FONT_MIN = 20, 8  # 訳の文字サイズ（元の範囲に収まるように自動で縮める）
+PARAGRAPH_GAP = 0.3         # 行と行のすき間が「行の高さ × これ」より広ければ別の段落として訳す
 SHOT_PATH = os.path.join(tempfile.gettempdir(), "mado_honyaku.png")
 OVERLAY_TITLE = "mado_overlay"
 ENGINE = "auto"             # "auto" / "apple" / "deepl" / "argos"
@@ -130,10 +131,12 @@ def group_blocks(lines):
         for b in blocks:
             last = b["lines"][-1]
             gap = ln["y"] - (last["y"] + last["h"])
-            similar_height = 0.6 < ln["h"] / max(last["h"], 1) < 1.6
-            near_below = -0.3 * last["h"] < gap < 0.8 * last["h"]
-            overlap_x = ln["x"] < b["x"] + b["w"] and ln["x"] + ln["w"] > b["x"]
-            if similar_height and near_below and overlap_x:
+            similar_height = 0.7 < ln["h"] / max(last["h"], 1) < 1.4
+            # 行間がせまいときだけ同じ段落とみなす（段落の間のすき間では区切る）
+            near_below = -0.5 * last["h"] < gap < PARAGRAPH_GAP * last["h"]
+            # 左端がそろっている行だけをつなげる（見出しとボタンなどを混ぜない）
+            same_left = abs(ln["x"] - b["x"]) < last["h"] * 1.0
+            if similar_height and near_below and same_left:
                 b["lines"].append(ln)
                 right = max(b["x"] + b["w"], ln["x"] + ln["w"])
                 bottom = ln["y"] + ln["h"]
@@ -148,6 +151,29 @@ def group_blocks(lines):
         b["text"] = " ".join(l["text"] for l in b["lines"])
         b["line_h"] = sum(l["h"] for l in b["lines"]) / len(b["lines"])
     return blocks
+
+
+def layout_changed(prev, new):
+    """前回表示したかたまりと比べて、文章や位置が変わったかを調べる。
+    同じ文章のかたまりには前回の訳（"ja"）を引き継ぐので、訳し直しは新しい文章だけで済む。
+    全体ではなくかたまりごとに比べるので、長い文章に1行増えただけでも気づける。"""
+    changed = len(prev) != len(new)
+    used = set()
+    for b in new:
+        match = None
+        for i, p in enumerate(prev):
+            if i not in used and is_same_text(b["text"], p["text"]):
+                match = i
+                break
+        if match is None:
+            changed = True
+            continue
+        used.add(match)
+        p = prev[match]
+        b["ja"] = p["ja"]
+        if abs(b["x"] - p["x"]) > 3 or abs(b["y"] - p["y"]) > 3 or abs(b["h"] - p["h"]) > 4:
+            changed = True  # 文章は同じでも場所が動いた（新しい行が上に足された など）
+    return changed
 
 
 def _distance(a, b):
@@ -480,7 +506,7 @@ class Overlay:
             cv.create_image(0, 0, anchor="nw", image=photo)
             cv.photo = photo  # 画像が消えないように持たせておく
 
-        start = int(min(FONT_MAX, max(FONT_MIN, b["line_h"] * 0.85)))
+        start = int(min(FONT_MAX, max(FONT_MIN, b["line_h"] * 0.75)))
         font = tkfont.Font(family="Hiragino Sans", size=start)
         cv.font = font
         text_id = cv.create_text(BLOCK_PAD, 0, anchor="nw", text=b["ja"], fill=fg,
@@ -546,7 +572,7 @@ class App:
         self.region = None
         self.paused = False
         self.running = False
-        self.last_text = ""
+        self.prev_blocks = []
         # 裏側の読み取りスレッド → 画面側 への受け渡し箱。
         # Tk と Mac の画面部品はメインの流れからしか触らない決まりなので、
         # 裏側は結果をここに入れるだけにして、画面の更新はメインの流れが行う。
@@ -602,7 +628,7 @@ class App:
             return
         self.region = region
         self.overlay = Overlay(self.root, region)
-        self.last_text = ""
+        self.prev_blocks = []
         self.paused = False
         self.running = True
         self.pause_btn.config(state="normal", text="一時停止")
@@ -637,16 +663,18 @@ class App:
                     blocks = group_blocks(read_lines(path, w, h))
                     # 数字や記号だけのかたまり（所持数など）は訳さず、そのまま見せる
                     blocks = [b for b in blocks if re.search(r"[A-Za-z]{2,}", b["text"])]
-                    english = " | ".join(b["text"] for b in blocks)
-                    if english and not is_same_text(english, self.last_text):
-                        self.last_text = english
-                        for b, ja in zip(blocks, translate_many([b["text"] for b in blocks])):
-                            b["ja"] = ja
+                    if blocks and layout_changed(self.prev_blocks, blocks):
+                        # 前回と同じ文章のかたまりは訳を引き継ぎ、新しいものだけ訳す
+                        todo = [b for b in blocks if "ja" not in b]
+                        if todo:
+                            for b, ja in zip(todo, translate_many([b["text"] for b in todo])):
+                                b["ja"] = ja
                         if OVERLAY_STYLE != "dark":
                             style_blocks(path, w, blocks)  # 元の画面の色を調べておく
+                        self.prev_blocks = blocks
                         self.inbox.put(("blocks", overlay, blocks))
-                    elif not english and self.last_text:
-                        self.last_text = ""
+                    elif not blocks and self.prev_blocks:
+                        self.prev_blocks = []
                         self.inbox.put(("blocks", overlay, []))
                     self.inbox.put(("status", overlay, "自動で読み取り中"))
                 except Exception as e:

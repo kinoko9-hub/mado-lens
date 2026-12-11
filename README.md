@@ -6,7 +6,9 @@ Mado Lens watches an area of your Mac screen, reads the text with Apple's built-
 
 [日本語の説明はこちら](#日本語)
 
-<!-- Add a demo GIF here: ![demo](docs/demo.gif) -->
+![demo](docs/demo.gif)
+
+<sub>Demo game: [A Dark Room](https://github.com/doublespeakgames/adarkroom) by Doublespeak Games (MPL-2.0)</sub>
 
 ## Features
 
@@ -76,13 +78,22 @@ Edit the constants at the top of `mado_honyaku.py`:
 | Setting | Default | Meaning |
 |---|---|---|
 | `INTERVAL_SEC` | `0.5` | Seconds between re-reads (lower = faster, more CPU) |
-| `OVERLAY_ALPHA` | `0.88` | Opacity of the translation labels |
-| `FONT_MAX`, `FONT_MIN` | `20`, `9` | Font size range (labels shrink to fit) |
+| `OVERLAY_STYLE` | `"blend"` | `"blend"` blurs the original text away and writes the translation in the original colours; `"solid"` fills with the original background colour; `"dark"` uses black labels |
+| `OVERLAY_ALPHA` | `0.88` | Opacity of the labels in `"dark"` style |
+| `FONT_MAX`, `FONT_MIN` | `20`, `8` | Font size range (text shrinks to fit the original area) |
+| `PARAGRAPH_GAP` | `0.3` | Lines further apart than line height × this are translated as separate paragraphs |
 | `ENGINE` | `"auto"` | `"apple"`, `"deepl"`, `"argos"` or `"auto"` |
 
 `auto` uses Apple if `apple_translate` exists, then DeepL if a key is set, then Argos.
 
-To use DeepL, put your API key in a file named `deepl_key.txt` next to the script (it is git-ignored). Never commit it.
+- **DeepL**: put your API key in a file named `deepl_key.txt` next to the script (it is git-ignored, never commit it), then set `ENGINE = "deepl"`.
+- **Argos**: run `python -m pip install argostranslate`, then set `ENGINE = "argos"`. The English→Japanese model downloads on first use.
+
+## Troubleshooting
+
+- **Nothing is translated / only the wallpaper is captured** – Screen Recording permission is missing. Open System Settings → Privacy & Security → Screen & System Audio Recording, turn on the app you launched from (Terminal, VS Code, iTerm…), then quit it completely (⌘Q) and reopen. If you start with `小窓翻訳を起動.command`, the permission belongs to **Terminal**.
+- **"Apple翻訳から応答がありません"** – download English and Japanese under Translation Languages (see Installation).
+- **`.command` says no Python was found** – create `.venv` as in Installation, or set `MADO_PYTHON` to your Python path.
 
 ## FAQ
 
@@ -104,7 +115,7 @@ To use DeepL, put your API key in a file named `deepl_key.txt` next to the scrip
 2. Recognise text lines and their positions (Apple Vision via `ocrmac`)
 3. Group nearby lines into blocks
 4. Skip if the text has not changed; otherwise translate new blocks (cached)
-5. Draw one label per block in a transparent, click-through window
+5. Sample the original background and text colours, then draw each translation inside the original text area (blurred or solid background) in a transparent, click-through window
 
 `apple_translate` is a tiny Swift helper that keeps an Apple `TranslationSession` open and talks to Python over stdin/stdout as JSON lines.
 
@@ -177,6 +188,30 @@ python mado_honyaku.py
 4. 「一時停止」で止め、「終了」で重ね表示を消す
 
 初回は、起動したアプリ（ターミナルや VS Code など）に「画面収録」の許可が求められます。許可したあと、そのアプリを再起動してください。
+
+### 設定
+
+`mado_honyaku.py` の上のほうにある数字や文字を書き換えると、動きを変えられます。
+
+| 設定 | 初期値 | 意味 |
+|---|---|---|
+| `INTERVAL_SEC` | `0.5` | 読み取り直す間隔（秒）。小さいほど速く反応しますが、重くなります |
+| `OVERLAY_STYLE` | `"blend"` | 訳の見せ方。`"blend"` は元の文字をぼかして消し、元の色で訳を書きます。`"solid"` は元の背景色で塗りつぶします。`"dark"` は黒い札に白文字です |
+| `OVERLAY_ALPHA` | `0.88` | `"dark"` のときの札の濃さ |
+| `FONT_MAX`, `FONT_MIN` | `20`, `8` | 訳の文字サイズの範囲（元の範囲に収まるよう自動で縮みます） |
+| `PARAGRAPH_GAP` | `0.3` | 行のすき間が「行の高さ × この値」より広ければ、別の段落として訳します。段落がつながりすぎるなら小さく、細かく切れすぎるなら大きくします |
+| `ENGINE` | `"auto"` | 翻訳エンジン。`"apple"` / `"deepl"` / `"argos"` / `"auto"` |
+
+`"auto"` は、`apple_translate` があれば Apple、なければ DeepL のキーがあれば DeepL、どちらもなければ Argos を使います。
+
+- **DeepL を使う**：同じフォルダに `deepl_key.txt` を作ってキーを1行だけ書き、`ENGINE = "deepl"` にします（このファイルは公開されない設定になっています）。
+- **Argos を使う**：`python -m pip install argostranslate` を実行し、`ENGINE = "argos"` にします。最初の翻訳のときに英→日のモデルがダウンロードされます。
+
+### うまく動かないとき
+
+- **訳が出ない／壁紙しか写らない**：画面収録の許可がありません。「システム設定」→「プライバシーとセキュリティ」→「画面とシステムオーディオの録音」で、起動に使ったアプリ（ターミナル、VS Code など）をオンにして、そのアプリを ⌘Q で完全に終了してから開き直してください。`小窓翻訳を起動.command` から起動した場合は、**ターミナル**に許可が必要です。
+- **「Apple翻訳から応答がありません」と出る**：「翻訳言語」で英語と日本語をダウンロードしてください（インストールの手順を参照）。
+- **.command で「Python 環境が見つかりません」と出る**：インストールの手順どおりに `.venv` を作るか、環境変数 `MADO_PYTHON` に使いたい Python の場所を指定してください。
 
 ### よくある質問
 
