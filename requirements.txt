@@ -1,3 +1,4 @@
 ocrmac
+Pillow
 pyobjc-framework-Quartz
 pyobjc-framework-Cocoa

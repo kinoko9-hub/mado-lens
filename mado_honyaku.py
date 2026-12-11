@@ -32,10 +32,20 @@ import Quartz
 from AppKit import NSApplication
 from Foundation import NSURL
 from ocrmac import ocrmac
+from PIL import Image, ImageFilter
+
+try:
+    from PIL import ImageTk  # ぼかした背景をTkに表示するため
+except Exception:
+    ImageTk = None
 
 INTERVAL_SEC = 0.5          # 何秒ごとに読み取り直すか（重いと感じたら 1.0〜2.0 に）
-OVERLAY_ALPHA = 0.88        # 訳の背景の濃さ（0〜1）
-FONT_MAX, FONT_MIN = 20, 9  # 訳の文字サイズ（収まるように自動で縮める）
+OVERLAY_STYLE = "blend"     # 訳の見せ方:
+                            #   "blend" … 元の文字をぼかして消し、元の色で訳を書く（なじむ）
+                            #   "solid" … 元の背景色で塗りつぶし、元の文字色で訳を書く
+                            #   "dark"  … 黒い札に白文字（以前の表示）
+OVERLAY_ALPHA = 0.88        # "dark" のときの札の濃さ（0〜1）
+FONT_MAX, FONT_MIN = 20, 8  # 訳の文字サイズ（元の範囲に収まるように自動で縮める）
 SHOT_PATH = os.path.join(tempfile.gettempdir(), "mado_honyaku.png")
 OVERLAY_TITLE = "mado_overlay"
 ENGINE = "auto"             # "auto" / "apple" / "deepl" / "argos"
@@ -138,6 +148,61 @@ def group_blocks(lines):
         b["text"] = " ".join(l["text"] for l in b["lines"])
         b["line_h"] = sum(l["h"] for l in b["lines"]) / len(b["lines"])
     return blocks
+
+
+def _distance(a, b):
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+
+def pick_colors(crop):
+    """切り抜いた範囲から、背景色と文字色を推定する。
+    背景色 … 縁の部分でいちばん多い色
+    文字色 … 背景色からいちばん離れている色たちの平均"""
+    w, h = crop.size
+    px = crop.load()
+    border = [px[x, 0] for x in range(w)] + [px[x, h - 1] for x in range(w)]
+    border += [px[0, y] for y in range(h)] + [px[w - 1, y] for y in range(h)]
+    buckets = {}
+    for c in border:
+        key = (c[0] // 24, c[1] // 24, c[2] // 24)
+        buckets.setdefault(key, []).append(c)
+    common = max(buckets.values(), key=len)
+    bg = tuple(sum(c[i] for c in common) // len(common) for i in range(3))
+
+    step = max(1, (w * h) // 20000)  # 大きい範囲は間引いて調べる
+    pixels = list(crop.getdata())[::step]
+    far = sorted(pixels, key=lambda c: _distance(c, bg), reverse=True)
+    far = far[: max(1, len(far) // 60)]  # いちばん濃い（背景から遠い）部分だけ使う
+    fg = tuple(sum(c[i] for c in far) // len(far) for i in range(3))
+    if _distance(fg, bg) < 90:  # 差が小さいときは、背景の明るさで白か黒にする
+        lum = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]
+        fg = (20, 20, 20) if lum > 140 else (240, 240, 240)
+    return bg, fg
+
+
+BLOCK_PAD = 2  # 元の文字より少しだけ広く覆う（ポイント）
+
+
+def style_blocks(path, region_w, blocks):
+    """かたまりごとに、元の画面から背景色・文字色・ぼかした背景を作る（裏側の流れで実行）。"""
+    img = Image.open(path).convert("RGB")
+    scale = img.width / max(region_w, 1)  # Retina では 1ポイント = 2ピクセル
+    for b in blocks:
+        left = max(int((b["x"] - BLOCK_PAD) * scale), 0)
+        top = max(int((b["y"] - BLOCK_PAD) * scale), 0)
+        right = min(int((b["x"] + b["w"] + BLOCK_PAD) * scale), img.width)
+        bottom = min(int((b["y"] + b["h"] + BLOCK_PAD) * scale), img.height)
+        if right - left < 2 or bottom - top < 2:
+            b["bg"], b["fg"] = (0, 0, 0), (255, 255, 255)
+            continue
+        crop = img.crop((left, top, right, bottom))
+        b["bg"], b["fg"] = pick_colors(crop)
+        if OVERLAY_STYLE == "blend":
+            size = (max(int(b["w"] + BLOCK_PAD * 2), 1), max(int(b["h"] + BLOCK_PAD * 2), 1))
+            radius = max(3, b["line_h"] * 0.5)
+            blurred = crop.resize(size).filter(ImageFilter.GaussianBlur(radius))
+            # ぼかしただけだと元の文字の影が残るので、背景色を半分混ぜて薄める
+            b["bg_img"] = Image.blend(blurred, Image.new("RGB", size, b["bg"]), 0.55)
 
 
 def normalize(text):
@@ -374,7 +439,7 @@ class Overlay:
         self.top.overrideredirect(True)
         self.top.geometry(f"{w}x{h}+{x}+{y}")
         self.top.attributes("-topmost", True)
-        self.top.attributes("-alpha", OVERLAY_ALPHA)
+        self.top.attributes("-alpha", OVERLAY_ALPHA if OVERLAY_STYLE == "dark" else 1.0)
         # 背景を透明にして、訳の札だけが見えるようにする
         try:
             self.top.attributes("-transparent", True)
@@ -389,10 +454,50 @@ class Overlay:
             self.nswin.setIgnoresMouseEvents_(True)  # クリックを下にすり抜けさせる
 
     def set_blocks(self, blocks):
-        """かたまりごとに、元の英文の位置へ訳の札を貼る。"""
+        """かたまりごとに、元の英文の位置へ訳を置く。"""
         for lb in self.labels:
             lb.destroy()
         self.labels = []
+        if OVERLAY_STYLE == "dark":
+            self._set_dark(blocks)
+            return
+        for b in blocks:
+            self.labels.append(self._make_blended(b))
+
+    def _make_blended(self, b):
+        """元の文字を覆い（ぼかし or 背景色）、元の文字色で訳を書く。
+        訳は元の英文の範囲の中で折り返し、収まる大きさまで文字を縮める。"""
+        bx = max(int(b["x"] - BLOCK_PAD), 0)
+        by = max(int(b["y"] - BLOCK_PAD), 0)
+        bw = max(int(b["w"] + BLOCK_PAD * 2), 20)
+        bh = max(int(b["h"] + BLOCK_PAD * 2), 10)
+        bg = "#%02x%02x%02x" % b.get("bg", (0, 0, 0))
+        fg = "#%02x%02x%02x" % b.get("fg", (255, 255, 255))
+
+        cv = tk.Canvas(self.top, width=bw, height=bh, bg=bg, highlightthickness=0, bd=0)
+        if OVERLAY_STYLE == "blend" and ImageTk is not None and b.get("bg_img") is not None:
+            photo = ImageTk.PhotoImage(b["bg_img"])
+            cv.create_image(0, 0, anchor="nw", image=photo)
+            cv.photo = photo  # 画像が消えないように持たせておく
+
+        start = int(min(FONT_MAX, max(FONT_MIN, b["line_h"] * 0.85)))
+        font = tkfont.Font(family="Hiragino Sans", size=start)
+        cv.font = font
+        text_id = cv.create_text(BLOCK_PAD, 0, anchor="nw", text=b["ja"], fill=fg,
+                                 font=font, width=bw - BLOCK_PAD * 2)
+        for size in range(start, FONT_MIN - 1, -1):
+            font.configure(size=size)
+            cv.update_idletasks()
+            x0, y0, x1, y1 = cv.bbox(text_id)
+            if y1 - y0 <= bh:
+                break
+        else:
+            cv.config(height=y1 - y0 + 2)  # どうしても収まらないときだけ少し伸ばす
+        cv.place(x=bx, y=by)
+        return cv
+
+    def _set_dark(self, blocks):
+        """以前の表示（黒い札に白文字）。"""
         for b in blocks:
             width = max(int(b["w"]) + 6, 40)
             # 元の文字の高さに近い大きさから始めて、収まるまで縮める
@@ -530,11 +635,15 @@ class App:
                     time.sleep(0.06)  # 画面側がウィンドウ番号を更新するのを待つ
                     path = capture_below(self.capture_window_number, *region)
                     blocks = group_blocks(read_lines(path, w, h))
+                    # 数字や記号だけのかたまり（所持数など）は訳さず、そのまま見せる
+                    blocks = [b for b in blocks if re.search(r"[A-Za-z]{2,}", b["text"])]
                     english = " | ".join(b["text"] for b in blocks)
                     if english and not is_same_text(english, self.last_text):
                         self.last_text = english
                         for b, ja in zip(blocks, translate_many([b["text"] for b in blocks])):
                             b["ja"] = ja
+                        if OVERLAY_STYLE != "dark":
+                            style_blocks(path, w, blocks)  # 元の画面の色を調べておく
                         self.inbox.put(("blocks", overlay, blocks))
                     elif not english and self.last_text:
                         self.last_text = ""
